@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Itur Agent — לוח מבצעי</title>
+<script src="/socket.io/socket.io.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: #0f1923;
+    color: #e0e0e0;
+    direction: rtl;
+  }
+
+  header {
+    background: #1a2a3a;
+    border-bottom: 2px solid #e74c3c;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  header h1 { font-size: 1.3rem; color: #fff; }
+  #status-dot { width: 10px; height: 10px; border-radius: 50%; background: #e74c3c; display: inline-block; margin-left: 8px; }
+  #status-dot.live { background: #2ecc71; animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+  #last-update { font-size: 0.75rem; color: #888; }
+  #msg-count { font-size: 0.8rem; color: #aaa; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    gap: 12px;
+    padding: 12px;
+  }
+  @media(max-width:700px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: #1a2a3a;
+    border-radius: 8px;
+    padding: 14px;
+    border: 1px solid #2a3a4a;
+  }
+  .card h2 {
+    font-size: 0.9rem;
+    color: #3498db;
+    margin-bottom: 10px;
+    border-bottom: 1px solid #2a3a4a;
+    padding-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Missing person */
+  .field-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #1e2e3e; font-size: 0.85rem; }
+  .field-name { color: #aaa; }
+  .field-value { color: #fff; font-weight: 500; max-width: 60%; text-align: left; }
+
+  /* Tasks */
+  .task-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 7px 0;
+    border-bottom: 1px solid #1e2e3e;
+    font-size: 0.85rem;
+  }
+  .task-item:last-child { border-bottom: none; }
+  .task-cb { cursor: pointer; margin-top: 2px; accent-color: #2ecc71; width: 16px; height: 16px; }
+  .task-text { flex: 1; }
+  .task-text.done { text-decoration: line-through; color: #666; }
+  .task-assignee { font-size: 0.75rem; color: #3498db; }
+
+  /* Contacts */
+  .contact-item { padding: 6px 0; border-bottom: 1px solid #1e2e3e; font-size: 0.85rem; }
+  .contact-name { font-weight: 600; color: #fff; }
+  .contact-meta { color: #aaa; font-size: 0.78rem; }
+  .interviewed-badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 1px 6px;
+    border-radius: 10px;
+    margin-right: 4px;
+  }
+  .interviewed-badge.yes { background: #1e5c2e; color: #2ecc71; }
+  .interviewed-badge.no { background: #5c1e1e; color: #e74c3c; }
+
+  /* Locations */
+  .location-item { padding: 6px 0; border-bottom: 1px solid #1e2e3e; font-size: 0.85rem; }
+  .loc-type { font-size: 0.72rem; padding: 1px 6px; border-radius: 10px; margin-left: 6px; }
+  .loc-type.last_seen { background: #5c3d1e; color: #e67e22; }
+  .loc-type.search_area { background: #1e3d5c; color: #3498db; }
+  .loc-type.checkpoint { background: #1e5c2e; color: #2ecc71; }
+
+  /* AI section spans full width */
+  .card.full-width { grid-column: 1 / -1; }
+
+  .btn {
+    background: #2a3a4a;
+    color: #e0e0e0;
+    border: 1px solid #3a4a5a;
+    padding: 7px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.82rem;
+    margin-left: 8px;
+  }
+  .btn:hover { background: #3a4a5a; }
+  .btn.danger { border-color: #e74c3c; color: #e74c3c; }
+  .btn.primary { background: #1a4a8a; border-color: #3498db; color: #fff; }
+
+  #suggestions-list, #location-analysis { font-size: 0.85rem; color: #ccc; line-height: 1.7; margin-top: 8px; }
+  .suggestion-item { padding: 4px 0; border-bottom: 1px solid #1e2e3e; }
+  .suggestion-item::before { content: "💡 "; }
+
+  .empty { color: #555; font-size: 0.82rem; text-align: center; padding: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <span id="status-dot"></span>
+    <h1 style="display:inline">Itur Agent — לוח מבצעי</h1>
+  </div>
+  <div style="text-align:left">
+    <span id="msg-count">0 הודעות</span> &nbsp;
+    <span id="last-update"></span>
+  </div>
+</header>
+
+<div class="grid">
+
+  <!-- Missing person details -->
+  <div class="card">
+    <h2>🔴 פרטי הנעדר</h2>
+    <div id="missing-person"><div class="empty">ממתין לנתונים...</div></div>
+  </div>
+
+  <!-- Locations -->
+  <div class="card">
+    <h2>📍 מיקומים</h2>
+    <div id="locations"><div class="empty">ממתין לנתונים...</div></div>
+  </div>
+
+  <!-- Tasks -->
+  <div class="card">
+    <h2>✅ משימות
+      <span style="margin-right:auto">
+        <button class="btn primary" onclick="getAISuggestions()">💡 המלצות AI</button>
+      </span>
+    </h2>
+    <div id="tasks"><div class="empty">ממתין לנתונים...</div></div>
+  </div>
+
+  <!-- Contacts -->
+  <div class="card">
+    <h2>👥 אנשי קשר</h2>
+    <div id="contacts"><div class="empty">ממתין לנתונים...</div></div>
+  </div>
+
+  <!-- AI Analysis -->
+  <div class="card full-width">
+    <h2>🤖 ניתוח AI
+      <span style="margin-right:auto">
+        <button class="btn" onclick="getLocationAnalysis()">ניתוח מיקום</button>
+        <button class="btn danger" onclick="clearAll()">נקה הכל</button>
+      </span>
+    </h2>
+    <div id="suggestions-list"></div>
+    <div id="location-analysis"></div>
+  </div>
+
+</div>
+
+<script>
+const socket = io();
+
+socket.on('connect', () => {
+  document.getElementById('status-dot').classList.add('live');
+});
+socket.on('disconnect', () => {
+  document.getElementById('status-dot').classList.remove('live');
+});
+socket.on('update', (state) => renderState(state));
+
+function renderState(state) {
+  document.getElementById('msg-count').textContent = `${state.message_count || 0} הודעות`;
+  document.getElementById('last-update').textContent = state.last_updated
+    ? new Date(state.last_updated).toLocaleTimeString('he-IL')
+    : '';
+
+  // Missing person
+  const mp = state.missing_person || [];
+  const mpEl = document.getElementById('missing-person');
+  if (mp.length === 0) {
+    mpEl.innerHTML = '<div class="empty">ממתין לנתונים...</div>';
+  } else {
+    mpEl.innerHTML = mp.map(f => `
+      <div class="field-row">
+        <span class="field-name">${f.field}</span>
+        <span class="field-value">${f.value}</span>
+      </div>`).join('');
+  }
+
+  // Tasks
+  const tasks = state.tasks || [];
+  const tasksEl = document.getElementById('tasks');
+  if (tasks.length === 0) {
+    tasksEl.innerHTML = '<div class="empty">אין משימות עדיין...</div>';
+  } else {
+    tasksEl.innerHTML = tasks.map(t => `
+      <div class="task-item">
+        <input type="checkbox" class="task-cb" ${t.status === 'done' ? 'checked' : ''}
+          onchange="toggleTask(${t.id}, this.checked)"/>
+        <div class="task-text ${t.status === 'done' ? 'done' : ''}">
+          ${t.description}
+          ${t.assignee ? `<div class="task-assignee">👤 ${t.assignee}</div>` : ''}
+        </div>
+      </div>`).join('');
+  }
+
+  // Contacts
+  const contacts = state.contacts || [];
+  const cEl = document.getElementById('contacts');
+  if (contacts.length === 0) {
+    cEl.innerHTML = '<div class="empty">אין אנשי קשר עדיין...</div>';
+  } else {
+    cEl.innerHTML = contacts.map(c => `
+      <div class="contact-item">
+        <div class="contact-name">
+          <span class="interviewed-badge ${c.interviewed ? 'yes' : 'no'}">${c.interviewed ? '✓ תושאל' : '✗ לא תושאל'}</span>
+          ${c.name}
+        </div>
+        <div class="contact-meta">${c.phone || ''} ${c.relation ? `| ${c.relation}` : ''}</div>
+      </div>`).join('');
+  }
+
+  // Locations
+  const locs = state.locations || [];
+  const locEl = document.getElementById('locations');
+  if (locs.length === 0) {
+    locEl.innerHTML = '<div class="empty">אין מיקומים עדיין...</div>';
+  } else {
+    locEl.innerHTML = locs.map(l => `
+      <div class="location-item">
+        <span class="loc-type ${l.type}">${l.type === 'last_seen' ? 'מיקום אחרון' : l.type === 'search_area' ? 'אזור חיפוש' : 'נקודת ביקורת'}</span>
+        ${l.description}
+        <div class="contact-meta">נוסף ע"י: ${l.created_by}</div>
+      </div>`).join('');
+  }
+}
+
+async function toggleTask(id, done) {
+  await fetch(`/api/task/${id}`, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ status: done ? 'done' : 'pending' })
+  });
+}
+
+async function getAISuggestions() {
+  const el = document.getElementById('suggestions-list');
+  el.innerHTML = '⏳ מנתח...';
+  const res = await fetch('/api/suggestions', { method: 'POST' });
+  const data = await res.json();
+  if (data.suggestions?.length) {
+    el.innerHTML = '<strong>💡 המלצות AI:</strong>' +
+      data.suggestions.map(s => `<div class="suggestion-item">${s}</div>`).join('');
+  } else {
+    el.innerHTML = 'אין המלצות כרגע.';
+  }
+}
+
+async function getLocationAnalysis() {
+  const el = document.getElementById('location-analysis');
+  el.innerHTML = '⏳ מנתח מיקום...';
+  const res = await fetch('/api/location-analysis', { method: 'POST' });
+  const data = await res.json();
+  if (data.analysis) {
+    el.innerHTML = `
+      <div style="margin-top:10px">
+        <strong>📍 ניתוח מיקום:</strong><br>
+        <p style="margin:6px 0">${data.analysis}</p>
+        ${data.priority_areas?.length ? `<strong>אזורי עדיפות:</strong> ${data.priority_areas.join(', ')}` : ''}
+        ${data.radius_km ? `<br><strong>טווח משוער:</strong> ${data.radius_km} ק"מ` : ''}
+      </div>`;
+  } else {
+    el.innerHTML = 'אין מספיק נתונים לניתוח.';
+  }
+}
+
+async function clearAll() {
+  if (!confirm('למחוק את כל הנתונים?')) return;
+  await fetch('/api/clear', { method: 'POST' });
+  document.getElementById('suggestions-list').innerHTML = '';
+  document.getElementById('location-analysis').innerHTML = '';
+}
+</script>
+</body>
+</html>
